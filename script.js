@@ -726,7 +726,10 @@ function renderProgress() {
   const remaining = computeRemainingRupees(goal, raised);
   if (raisedEl) raisedEl.textContent = formatRupees(raised);
   if (goalEl) goalEl.textContent = `of ${formatRupees(goal)} goal`;
-  if (remainingEl) remainingEl.textContent = `${formatRupees(remaining)} left`;
+  if (remainingEl) {
+    remainingEl.textContent = `${formatRupees(remaining)} left`;
+    remainingEl.classList.toggle('is-reached', remaining === 0);
+  }
   if (percentEl) percentEl.textContent = `${displayPercent}% funded`;
 
   if (trackEl) {
@@ -1230,7 +1233,9 @@ function initMobileStickyBar() {
 async function fetchAndParseSheet(url) {
   if (typeof url !== 'string' || !url.trim()) return null;
   try {
-    const response = await fetch(url.trim(), { cache: 'no-store' });
+    const requestUrl = new URL(url.trim(), window.location.href);
+    requestUrl.searchParams.set('_', String(Date.now()));
+    const response = await fetch(requestUrl.href, { cache: 'no-store' });
     if (!response.ok) return null;
     const text = await response.text();
     return parseSheetCsv(text);
