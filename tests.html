@@ -38,6 +38,7 @@
       sanitizePayerName,
       buildUpiNote,
       buildUpiLink,
+      buildUpiAppLink,
       UPI_APPS,
       formatRupees,
       parseSheetCsv,
@@ -104,12 +105,27 @@
     assertEqual('buildUpiLink rejects 0', buildUpiLink({ upiId: 'aditya@okaxis', name: 'Aditya', amount: 0 }), null);
     assertEqual('buildUpiLink rejects REPLACE@upi', buildUpiLink({ upiId: 'REPLACE@upi', name: 'Aditya', amount: 500 }), null);
 
-    // 4b. App-specific UPI schemes (GPay, PhonePe, Paytm, BHIM, CRED, All)
-    const gpayLink = buildUpiLink({ upiId: 'aditya@okaxis', name: 'Aditya', amount: 250, scheme: 'tez://upi/pay' });
+    // 4b. App-specific UPI schemes (iOS/generic vs Android package intent)
+    const gpayApp = UPI_APPS.find((a) => a.id === 'gpay');
+    const gpayIosLink = buildUpiAppLink({ upiId: 'aditya@okaxis', name: 'Aditya', amount: 250, app: gpayApp, isAndroid: false });
     assert(
-      'buildUpiLink supports app-specific schemes and UPI_APPS list',
-      UPI_APPS.length === 6 && gpayLink && gpayLink.startsWith('tez://upi/pay?pa=aditya%40okaxis&pn=Aditya&am=250.00&'),
-      gpayLink
+      'buildUpiAppLink uses app scheme on non-Android and has 8 UPI_APPS',
+      UPI_APPS.length === 8 && gpayIosLink && gpayIosLink.startsWith('tez://upi/pay?pa=aditya%40okaxis&pn=Aditya&am=250.00&'),
+      gpayIosLink
+    );
+    const gpayAndroidLink = buildUpiAppLink({
+      upiId: 'aditya@okaxis',
+      name: 'Aditya',
+      amount: 250,
+      app: gpayApp,
+      isAndroid: true,
+      fallbackUrl: 'https://example.com/?upi_missing=gpay#contribute'
+    });
+    assert(
+      'buildUpiAppLink uses Chrome intent:// with package and fallback on Android',
+      gpayAndroidLink &&
+      gpayAndroidLink.startsWith('intent://pay?pa=aditya%40okaxis&pn=Aditya&am=250.00&cu=INR&tn=Support#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;S.browser_fallback_url='),
+      gpayAndroidLink
     );
 
     // 5. Indian digit grouping

@@ -7,12 +7,14 @@ export const MAX_AMOUNT_RUPEES = 100000;
 export const MAX_NOTE_LENGTH = 40;
 
 export const UPI_APPS = [
-  { id: 'gpay', label: 'Google Pay', scheme: 'tez://upi/pay' },
-  { id: 'phonepe', label: 'PhonePe', scheme: 'phonepe://pay' },
-  { id: 'paytm', label: 'Paytm', scheme: 'paytmmp://pay' },
-  { id: 'bhim', label: 'BHIM', scheme: 'bhim://upi/pay' },
-  { id: 'cred', label: 'CRED', scheme: 'credpay://upi/pay' },
-  { id: 'all', label: 'All / Other UPI apps', scheme: 'upi://pay' }
+  { id: 'gpay', label: 'Google Pay', scheme: 'tez://upi/pay', androidPackage: 'com.google.android.apps.nbu.paisa.user' },
+  { id: 'phonepe', label: 'PhonePe', scheme: 'phonepe://pay', androidPackage: 'com.phonepe.app' },
+  { id: 'paytm', label: 'Paytm', scheme: 'paytmmp://pay', androidPackage: 'net.one97.paytm' },
+  { id: 'bhim', label: 'BHIM', scheme: 'bhim://upi/pay', androidPackage: 'in.org.npci.upiapp' },
+  { id: 'cred', label: 'CRED', scheme: 'credpay://upi/pay', androidPackage: 'com.dreamplug.androidapp' },
+  { id: 'amazon', label: 'Amazon Pay', scheme: 'upi://pay', androidPackage: 'in.amazon.mShop.android.shopping' },
+  { id: 'whatsapp', label: 'WhatsApp', scheme: 'whatsapp://pay', androidPackage: 'com.whatsapp' },
+  { id: 'all', label: 'Other UPI app', scheme: 'upi://pay', androidPackage: '' }
 ];
 
 /**
@@ -99,6 +101,30 @@ export function buildUpiLink({ upiId, name, amount, note = 'Support', scheme = '
   const base = typeof scheme === 'string' && scheme.trim() ? scheme.trim() : 'upi://pay';
 
   return `${base}?pa=${pa}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
+}
+
+/**
+ * Build an app-specific UPI deep link.
+ * On Android, uses Chrome's intent:// URI targeting the specific app package so one default app
+ * (such as WhatsApp) does not hijack every payment click. On iOS/other platforms, uses the app scheme.
+ * @param {{ upiId: string, name: string, amount: string|number, note?: string, app: { id: string, label: string, scheme: string, androidPackage?: string }, isAndroid?: boolean, fallbackUrl?: string }} params
+ * @returns {string|null}
+ */
+export function buildUpiAppLink({ upiId, name, amount, note = 'Support', app, isAndroid = false, fallbackUrl = '' }) {
+  if (!app) return buildUpiLink({ upiId, name, amount, note });
+  const generic = buildUpiLink({ upiId, name, amount, note, scheme: app.scheme });
+  if (!generic) return null;
+
+  if (isAndroid && app.androidPackage) {
+    const qIndex = generic.indexOf('?');
+    const query = qIndex !== -1 ? generic.slice(qIndex + 1) : '';
+    const fallbackPart = fallbackUrl
+      ? `S.browser_fallback_url=${encodeURIComponent(fallbackUrl)};`
+      : '';
+    return `intent://pay?${query}#Intent;scheme=upi;package=${app.androidPackage};${fallbackPart}end`;
+  }
+
+  return generic;
 }
 
 const indianNumberFormatter = new Intl.NumberFormat('en-IN', {
@@ -871,6 +897,18 @@ function renderQr(upiUri) {
   });
 }
 
+function buildMissingAppFallbackUrl(appId) {
+  if (typeof window === 'undefined' || !window.location) return '';
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set('upi_missing', appId);
+    url.hash = 'contribute';
+    return url.href;
+  } catch {
+    return '';
+  }
+}
+
 function renderUpiAppLinks(validAmount, note) {
   const container = document.getElementById('upi-app-links');
   if (!container) return;
@@ -880,14 +918,18 @@ function renderUpiAppLinks(validAmount, note) {
     return;
   }
 
+  const isAndroid = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || '');
   const frag = document.createDocumentFragment();
   for (const app of UPI_APPS) {
-    const uri = buildUpiLink({
+    const fallbackUrl = isAndroid && app.androidPackage ? buildMissingAppFallbackUrl(app.id) : '';
+    const uri = buildUpiAppLink({
       upiId: activeConfig.upiId,
       name: activeConfig.name,
       amount: validAmount,
       note,
-      scheme: app.scheme
+      app,
+      isAndroid,
+      fallbackUrl
     });
     if (!uri) continue;
 
@@ -1047,13 +1089,41 @@ function bindContributeEvents() {
 
   if (payLink && chooser) {
     payLink.addEventListener('click', (event) => {
+      event.preventDefault();
       if (payLink.getAttribute('aria-disabled') === 'true') {
-        event.preventDefault();
         return;
       }
-      chooser.hidden = false;
-      payLink.setAttribute('aria-expanded', 'true');
+      const nextOpen = chooser.hidden;
+      chooser.hidden = !nextOpen;
+      payLink.setAttribute('aria-expanded', String(nextOpen));
+      if (nextOpen) {
+        chooser.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
     });
+  }
+
+  // If Android intent fallback returned with ?upi_missing=<id>, keep chooser open and show clear notice
+  if (chooser && typeof window !== 'undefined' && window.location) {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const missingId = params.get('upi_missing');
+      if (missingId) {
+        const missingApp = UPI_APPS.find((a) => a.id === missingId);
+        const feedback = document.getElementById('upi-app-feedback');
+        chooser.hidden = false;
+        if (payLink) payLink.setAttribute('aria-expanded', 'true');
+        if (feedback && missingApp) {
+          feedback.textContent = `${missingApp.label} was not found on this device. Pick another app below, scan the QR code, or copy the UPI ID.`;
+          feedback.hidden = false;
+        }
+        params.delete('upi_missing');
+        const cleanSearch = params.toString();
+        const cleanUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${window.location.hash}`;
+        window.history.replaceState(null, '', cleanUrl);
+      }
+    } catch {
+      // Ignore URL parsing errors
+    }
   }
 
   if (amountInput) {
