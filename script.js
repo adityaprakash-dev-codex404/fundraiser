@@ -1212,22 +1212,28 @@ function initMobileStickyBar() {
   }
 }
 
+async function fetchAndParseSheet(url) {
+  if (typeof url !== 'string' || !url.trim()) return null;
+  try {
+    const response = await fetch(url.trim(), { cache: 'no-store' });
+    if (!response.ok) return null;
+    const text = await response.text();
+    return parseSheetCsv(text);
+  } catch {
+    return null;
+  }
+}
+
 async function maybeLoadSheetTotals() {
-  const url = typeof config.sheetCsvUrl === 'string' ? config.sheetCsvUrl.trim() : '';
-  if (!url) return;
+  const primary = typeof config.sheetCsvUrl === 'string' ? config.sheetCsvUrl.trim() : '';
+  const fallback = typeof config.sheetCsvFallbackUrl === 'string' ? config.sheetCsvFallbackUrl.trim() : '';
+  if (!primary && !fallback) return;
 
   lastSheetFetchAt = Date.now();
-  try {
-    const response = await fetch(url, { cache: 'no-store' });
-    if (!response.ok) return;
-    const text = await response.text();
-    const parsed = parseSheetCsv(text);
-    if (parsed) {
-      activeConfig = applySheetDataToConfig(config, parsed);
-      renderAll(true);
-    }
-  } catch {
-    // Silent fallback to config.js values
+  const parsed = (await fetchAndParseSheet(primary)) || (await fetchAndParseSheet(fallback));
+  if (parsed) {
+    activeConfig = applySheetDataToConfig(config, parsed);
+    renderAll(true);
   }
 }
 

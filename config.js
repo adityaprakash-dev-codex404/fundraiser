@@ -41,5 +41,6 @@ export default {
     { name: "Akash Aswal", handle: "@_akashaswal", role: "Creator", note: "" },
     { name: "Karan", handle: "@karanxxv", role: "Artist / Team", note: "I'll definitely let you know if something comes up. Much love" }
   ],
-  sheetCsvUrl: "https://docs.google.com/spreadsheets/d/e/2PACX-1vT8D6-FsIXxg6fpPhwpBIMV_kfnY_l3-AH74sGtQXSwGh4nidfur87mjeajVgeaBNaecVFNSa3Fmt5J/pub?output=csv"
+  sheetCsvUrl: "https://docs.google.com/spreadsheets/d/1MiTv3MFLNG2_RroTfJRDHWHHLB-NUPw8Zqdi43CcEOc/gviz/tq?tqx=out:csv&sheet=Sheet1&headers=1",
+  sheetCsvFallbackUrl: "https://docs.google.com/spreadsheets/d/e/2PACX-1vT8D6-FsIXxg6fpPhwpBIMV_kfnY_l3-AH74sGtQXSwGh4nidfur87mjeajVgeaBNaecVFNSa3Fmt5J/pub?output=csv"
 };
