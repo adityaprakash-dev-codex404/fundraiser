@@ -127,6 +127,18 @@ export function buildUpiAppLink({ upiId, name, amount, note = 'Support', app, is
   return generic;
 }
 
+/**
+ * Compute remaining rupees needed to reach the goal (clamped at 0).
+ * @param {number} goalRupees
+ * @param {number} raisedRupees
+ * @returns {number}
+ */
+export function computeRemainingRupees(goalRupees, raisedRupees) {
+  const goal = Math.max(0, Math.round(Number(goalRupees) || 0));
+  const raised = Math.max(0, Math.round(Number(raisedRupees) || 0));
+  return Math.max(0, goal - raised);
+}
+
 const indianNumberFormatter = new Intl.NumberFormat('en-IN', {
   maximumFractionDigits: 0
 });
@@ -704,14 +716,17 @@ function renderProgress() {
 
   const raisedEl = document.getElementById('raised-amount');
   const goalEl = document.getElementById('goal-label');
+  const remainingEl = document.getElementById('remaining-amount');
   const trackEl = document.getElementById('progress-track');
   const fillEl = document.getElementById('progress-fill');
   const percentEl = document.getElementById('percent-funded');
   const supportersEl = document.getElementById('supporters-count');
   const reachedEl = document.getElementById('goal-reached-note');
 
+  const remaining = computeRemainingRupees(goal, raised);
   if (raisedEl) raisedEl.textContent = formatRupees(raised);
   if (goalEl) goalEl.textContent = `of ${formatRupees(goal)} goal`;
+  if (remainingEl) remainingEl.textContent = `${formatRupees(remaining)} left`;
   if (percentEl) percentEl.textContent = `${displayPercent}% funded`;
 
   if (trackEl) {

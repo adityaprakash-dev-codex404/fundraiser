@@ -41,6 +41,7 @@
       buildUpiAppLink,
       UPI_APPS,
       formatRupees,
+      computeRemainingRupees,
       parseSheetCsv,
       parseSheetRupeeCell,
       getTopSupporters,
@@ -128,10 +129,12 @@
       gpayAndroidLink
     );
 
-    // 5. Indian digit grouping
+    // 5. Indian digit grouping & remaining amount
     assertEqual('formatRupees(131990) -> ₹1,31,990', formatRupees(131990), '₹1,31,990');
     assertEqual('formatRupees(0) -> ₹0', formatRupees(0), '₹0');
     assertEqual('formatRupees(1000) -> ₹1,000', formatRupees(1000), '₹1,000');
+    assertEqual('computeRemainingRupees(131990, 11500) -> 120490', computeRemainingRupees(131990, 11500), 120490);
+    assertEqual('computeRemainingRupees(131990, 150000) -> 0', computeRemainingRupees(131990, 150000), 0);
 
     // 6. Payer note sanitization & 40-char limit
     assertEqual('Empty payer name yields "Support"', buildUpiNote(''), 'Support');
