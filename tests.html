@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Unit Tests — Fundraiser UPI &amp; Formatting Helpers</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='50' x='6' font-size='48'%3E%F0%9F%93%B7%3C/text%3E%3C/svg%3E">
+  <style>
+    body {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: #151412;
+      color: #ebe7de;
+      max-width: 720px;
+      margin: 2rem auto;
+      padding: 0 1.25rem;
+      line-height: 1.5;
+    }
+    h1 { font-size: 1.25rem; margin-bottom: 1rem; }
+    .summary { font-weight: 700; margin-bottom: 1rem; padding: 0.75rem 1rem; border-radius: 8px; border: 1px solid #2e2c28; background: #1c1b19; }
+    .summary.pass { color: #6bc798; border-color: #6bc798; }
+    .summary.fail { color: #dd7468; border-color: #dd7468; }
+    ul { list-style: none; padding: 0; margin: 0; }
+    li { padding: 0.45rem 0; border-bottom: 1px solid #2e2c28; font-size: 0.9rem; }
+    li.pass::before { content: "PASS "; color: #6bc798; font-weight: 700; }
+    li.fail::before { content: "FAIL "; color: #dd7468; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <h1>Fundraiser Pure Function Tests</h1>
+  <div id="summary" class="summary">Running...</div>
+  <ul id="results"></ul>
+
+  <script type="module">
+    import {
+      isValidUpiId,
+      parseValidAmount,
+      formatUpiAmount,
+      sanitizePayerName,
+      buildUpiNote,
+      buildUpiLink,
+      UPI_APPS,
+      formatRupees,
+      parseSheetCsv,
+      parseSheetRupeeCell,
+      getTopSupporters,
+      applySheetDataToConfig,
+      sanitizeHttpUrl
+    } from './script.js';
+
+    const results = [];
+
+    function assert(name, condition, detail = '') {
+      results.push({ name, passed: Boolean(condition), detail });
+    }
+
+    function assertEqual(name, actual, expected) {
+      const ok = Object.is(actual, expected);
+      assert(name, ok, ok ? '' : `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+    }
+
+    // 1. Encoding of spaces and & in names (spaces -> %20, & -> %26, never +)
+    const linkWithAmp = buildUpiLink({
+      upiId: 'aditya@okaxis',
+      name: 'Aditya & Co',
+      amount: 500,
+      note: 'Support - Meera & Sam'
+    });
+    assert(
+      'buildUpiLink encodes spaces as %20 and & as %26 (no +)',
+      linkWithAmp === 'upi://pay?pa=aditya%40okaxis&pn=Aditya%20%26%20Co&am=500.00&cu=INR&tn=Support%20-%20Meera%20%26%20Sam' &&
+      !linkWithAmp.includes('+'),
+      linkWithAmp
+    );
+
+    // 2. 2-decimal rounding & formatting
+    assertEqual('formatUpiAmount(100) -> "100.00"', formatUpiAmount(100), '100.00');
+    assertEqual('formatUpiAmount(12.345) -> "12.35"', formatUpiAmount(12.345), '12.35');
+    assertEqual('formatUpiAmount(1.1) -> "1.10"', formatUpiAmount(1.1), '1.10');
+
+    // 3. Invalid & valid UPI IDs
+    assertEqual('Rejects placeholder REPLACE@upi', isValidUpiId('REPLACE@upi'), false);
+    assertEqual('Rejects empty string', isValidUpiId(''), false);
+    assertEqual('Rejects missing @', isValidUpiId('adityaokaxis'), false);
+    assertEqual('Rejects single-char prefix', isValidUpiId('a@okaxis'), false);
+    assertEqual('Rejects digits in bank handle', isValidUpiId('aditya@123'), false);
+    assertEqual('Rejects spaces in UPI ID', isValidUpiId('aditya kumar@okaxis'), false);
+    assertEqual('Accepts valid UPI ID', isValidUpiId('aditya.k-1_2@okicici'), true);
+
+    // 4. Boundary amounts 1 and 100000 + invalid inputs
+    assertEqual('Accepts boundary min 1', parseValidAmount('1'), 1);
+    assertEqual('Accepts boundary max 100000', parseValidAmount('100000'), 100000);
+    assertEqual('Rejects 0', parseValidAmount('0'), null);
+    assertEqual('Rejects 100001', parseValidAmount('100001'), null);
+    assertEqual('Rejects negative -50', parseValidAmount('-50'), null);
+    assertEqual('Rejects decimal 10.5', parseValidAmount('10.5'), null);
+    assertEqual('Rejects exponent 1e3', parseValidAmount('1e3'), null);
+    assertEqual('Rejects empty string', parseValidAmount(''), null);
+    assertEqual('Rejects non-numeric "abc"', parseValidAmount('abc'), null);
+
+    const minLink = buildUpiLink({ upiId: 'aditya@okaxis', name: 'Aditya', amount: 1 });
+    assert('buildUpiLink accepts amount 1 with 2 decimals', minLink && minLink.includes('&am=1.00&'), minLink);
+    const maxLink = buildUpiLink({ upiId: 'aditya@okaxis', name: 'Aditya', amount: 100000 });
+    assert('buildUpiLink accepts amount 100000 with 2 decimals', maxLink && maxLink.includes('&am=100000.00&'), maxLink);
+    assertEqual('buildUpiLink rejects 0', buildUpiLink({ upiId: 'aditya@okaxis', name: 'Aditya', amount: 0 }), null);
+    assertEqual('buildUpiLink rejects REPLACE@upi', buildUpiLink({ upiId: 'REPLACE@upi', name: 'Aditya', amount: 500 }), null);
+
+    // 4b. App-specific UPI schemes (GPay, PhonePe, Paytm, BHIM, CRED, All)
+    const gpayLink = buildUpiLink({ upiId: 'aditya@okaxis', name: 'Aditya', amount: 250, scheme: 'tez://upi/pay' });
+    assert(
+      'buildUpiLink supports app-specific schemes and UPI_APPS list',
+      UPI_APPS.length === 6 && gpayLink && gpayLink.startsWith('tez://upi/pay?pa=aditya%40okaxis&pn=Aditya&am=250.00&'),
+      gpayLink
+    );
+
+    // 5. Indian digit grouping
+    assertEqual('formatRupees(131990) -> ₹1,31,990', formatRupees(131990), '₹1,31,990');
+    assertEqual('formatRupees(0) -> ₹0', formatRupees(0), '₹0');
+    assertEqual('formatRupees(1000) -> ₹1,000', formatRupees(1000), '₹1,000');
+
+    // 6. Payer note sanitization & 40-char limit
+    assertEqual('Empty payer name yields "Support"', buildUpiNote(''), 'Support');
+    assertEqual('Special characters stripped in note', sanitizePayerName('Rohan!@#$%^&*()'), 'Rohan');
+    const longNote = buildUpiNote('A very long contributor name exceeding forty characters easily');
+    assert('UPI note never exceeds 40 chars', longNote.length <= 40 && longNote.startsWith('Support - '), longNote);
+
+    // 7. CSV parser
+    const parsedOk = parseSheetCsv('raised,supporters\n12500,7\n');
+    assert(
+      'parseSheetCsv parses basic CSV',
+      parsedOk && parsedOk.raisedRupees === 12500 && parsedOk.supporters === 7,
+      JSON.stringify(parsedOk)
+    );
+    const parsedQuoted = parseSheetCsv('\uFEFFsupporters,raised\r\n14,"45,200"\r\n');
+    assert(
+      'parseSheetCsv handles BOM, reversed headers, and quoted commas',
+      parsedQuoted && parsedQuoted.raisedRupees === 45200 && parsedQuoted.supporters === 14 && parsedQuoted.updates.length === 0,
+      JSON.stringify(parsedQuoted)
+    );
+    const parsedWithUpdates = parseSheetCsv(
+      'raised,supporters,update_date,update_text\n' +
+      '5000,6,12 Dec 2026,Page is live.\n' +
+      ',,15 Dec 2026,"First milestone reached, thank you!"\n'
+    );
+    assert(
+      'parseSheetCsv parses optional update_date and update_text rows',
+      parsedWithUpdates &&
+      parsedWithUpdates.raisedRupees === 5000 &&
+      parsedWithUpdates.supporters === 6 &&
+      parsedWithUpdates.updates.length === 2 &&
+      parsedWithUpdates.updates[1].date === '15 Dec 2026' &&
+      parsedWithUpdates.updates[1].text === 'First milestone reached, thank you!',
+      JSON.stringify(parsedWithUpdates)
+    );
+    assertEqual('parseSheetCsv rejects invalid headers', parseSheetCsv('foo,bar\n1,2'), null);
+    assertEqual('parseSheetCsv rejects negative numbers', parseSheetCsv('raised,supporters\n-10,2'), null);
+    assertEqual('parseSheetCsv rejects empty CSV', parseSheetCsv(''), null);
+
+    // 8. Top 10 supporters sorting, capping, and CSV parsing
+    const twelve = Array.from({ length: 12 }, (_, idx) => ({
+      name: `User ${idx + 1}`,
+      amountRupees: (idx + 1) * 100
+    }));
+    twelve.push({ name: '', amountRupees: 9999 }, { name: 'Zero', amountRupees: 0 });
+    const top10 = getTopSupporters(twelve, 10);
+    assert(
+      'getTopSupporters sorts descending, filters invalid, and caps at 10',
+      top10.length === 10 && top10[0].name === 'User 12' && top10[0].amountRupees === 1200 && top10[9].name === 'User 3',
+      JSON.stringify(top10)
+    );
+
+    const parsedSupportersCsv = parseSheetCsv(
+      'raised,supporters,supporter_name,supporter_amount\n' +
+      '3500,2,Aarav,2500\n' +
+      ',,Meera,"1,000"\n'
+    );
+    assert(
+      'parseSheetCsv parses supporter_name and supporter_amount sorted descending',
+      parsedSupportersCsv &&
+      parsedSupportersCsv.topSupporters.length === 2 &&
+      parsedSupportersCsv.topSupporters[0].name === 'Aarav' &&
+      parsedSupportersCsv.topSupporters[0].amountRupees === 2500 &&
+      parsedSupportersCsv.topSupporters[1].name === 'Meera' &&
+      parsedSupportersCsv.topSupporters[1].amountRupees === 1000,
+      JSON.stringify(parsedSupportersCsv)
+    );
+
+    // 9. Full sheet config overrides (story, breakdown, trust points, scalar settings, URL safety)
+    assertEqual('parseSheetRupeeCell handles ₹11,000', parseSheetRupeeCell('₹11,000'), 11000);
+    assertEqual('parseSheetRupeeCell handles 11000.00', parseSheetRupeeCell('11000.00'), 11000);
+    assertEqual('parseSheetRupeeCell rejects -50', parseSheetRupeeCell('-50'), null);
+    assertEqual('sanitizeHttpUrl accepts https', sanitizeHttpUrl('https://example.com/work'), 'https://example.com/work');
+    assertEqual('sanitizeHttpUrl rejects javascript:', sanitizeHttpUrl('javascript:alert(1)'), '');
+
+    const fullCsv =
+      'raised,supporters,update_date,update_text,supporter_name,supporter_amount,use_label,use_amount,point_title,point_text,story_paragraph,setting_key,setting_value\n' +
+      '12000,4,13 Dec 2026,New update,Rohan,5000,Camera body,120000,Direct bank,No fee,Paragraph one.,name,Adi\n' +
+      ',,,,,,Extra battery,5000,Fast UPI,Any app,Paragraph two.,goalRupees,150000\n' +
+      ',,,,,,,,,,,presetAmounts,"200,500,1000"\n' +
+      ',,,,,,,,,,,portfolioUrl,https://instagram.com/aditya\n' +
+      ',,,,,,,,,,,productUrl,javascript:alert(1)\n';
+
+    const parsedFull = parseSheetCsv(fullCsv);
+    const mergedCfg = applySheetDataToConfig({
+      name: 'Aditya',
+      upiId: 'aditya@okaxis',
+      goalRupees: 131990,
+      presetAmounts: [100, 250, 500, 1000],
+      story: ['Old'],
+      uses: [{ label: 'Old', amountRupees: 1 }],
+      points: [{ title: 'Old', text: 'Old' }],
+      updates: [],
+      topSupporters: [],
+      productUrl: 'https://example.com',
+      portfolioUrl: ''
+    }, parsedFull);
+
+    assert(
+      'applySheetDataToConfig updates all fields from sheet and sanitizes URLs',
+      mergedCfg.name === 'Adi' &&
+      mergedCfg.raisedRupees === 12000 &&
+      mergedCfg.supporters === 4 &&
+      mergedCfg.goalRupees === 150000 &&
+      mergedCfg.presetAmounts.join(',') === '200,500,1000' &&
+      mergedCfg.story.length === 2 &&
+      mergedCfg.uses.length === 2 &&
+      mergedCfg.points.length === 2 &&
+      mergedCfg.updates.length === 1 &&
+      mergedCfg.topSupporters.length === 1 &&
+      mergedCfg.portfolioUrl === 'https://instagram.com/aditya' &&
+      mergedCfg.productUrl === '',
+      JSON.stringify(mergedCfg)
+    );
+
+    // Render results
+    const summaryEl = document.getElementById('summary');
+    const listEl = document.getElementById('results');
+    const failed = results.filter((r) => !r.passed);
+
+    for (const r of results) {
+      const li = document.createElement('li');
+      li.className = r.passed ? 'pass' : 'fail';
+      li.textContent = r.detail ? `${r.name} (${r.detail})` : r.name;
+      listEl.appendChild(li);
+    }
+
+    summaryEl.textContent = `${results.length - failed.length} / ${results.length} tests passed`;
+    summaryEl.className = `summary ${failed.length === 0 ? 'pass' : 'fail'}`;
+    document.title = failed.length === 0 ? 'PASS — Unit Tests' : 'FAIL — Unit Tests';
+  </script>
+</body>
+</html>
